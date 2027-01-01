@@ -1,0 +1,28 @@
+{
+  "name": "trial-app",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "dependencies": {
+    "expo": "~58.1.5",
+    "expo-status-bar": "~58.0.6",
+    "expo-updates": "~58.0.25",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^24.19.5",
+    "@types/react": "~19.3.0",
+    "patch-package": "^8.0.1",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "postinstall": "patch-package --error-on-fail",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome ci .",
+    "test": "node --test scripts/*.test.mts",
+    "export": "expo export --platform ios --platform android --output-dir dist --clear"
+  },
+  "private": true
+}

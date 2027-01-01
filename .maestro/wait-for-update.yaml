@@ -1,0 +1,34 @@
+# By hand only, for the end of trial 3: opens the app again until another publication is on the screen, for some fifteen minutes.
+appId: com.example.trialapp
+name: Attente d'une autre publication
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home"
+    timeout: 60000
+- copyTextFrom:
+    id: "publication"
+- evalScript: ${output.first = maestro.copiedText}
+- evalScript: ${output.now = output.first}
+- takeScreenshot: premiere-publication
+- repeat:
+    times: 60
+    while:
+      true: ${output.now == output.first}
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: "never-there"
+          timeout: 10000
+          optional: true
+      - launchApp
+      - extendedWaitUntil:
+          visible:
+            id: "home"
+          timeout: 60000
+      - copyTextFrom:
+          id: "publication"
+      - evalScript: ${output.now = maestro.copiedText}
+- assertTrue: ${output.now != output.first}
+- takeScreenshot: autre-publication

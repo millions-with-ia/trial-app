@@ -1,0 +1,18 @@
+# Each opening looks for an update: one that is published during the flows opens here.
+appId: com.example.trialapp
+name: Relance
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home"
+    timeout: 60000
+- takeScreenshot: avant-relance
+- stopApp
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "home"
+    timeout: 60000
+- takeScreenshot: apres-relance

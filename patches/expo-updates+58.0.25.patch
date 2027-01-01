@@ -1,0 +1,26 @@
+diff --git a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
+index d111bbb..0213712 100644
+--- a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
++++ b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
+@@ -497,7 +497,7 @@ class FileDownloader(
+   internal fun parseRemoteUpdateResponse(response: Response): UpdateResponse {
+     val responseHeaders = response.headers
+     val responseHeaderData = ResponseHeaderData(
+-      protocolVersionRaw = responseHeaders["expo-protocol-version"],
++      protocolVersionRaw = responseHeaders["expo-protocol-version"] ?: "1",
+       manifestFiltersRaw = responseHeaders["expo-manifest-filters"],
+       serverDefinedHeadersRaw = responseHeaders["expo-server-defined-headers"]
+     )
+diff --git a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
+index 00684d5..a20e34d 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
+@@ -743,7 +743,7 @@ public final class FileDownloader {
+     errorBlock: @escaping RemoteUpdateDownloadErrorBlock
+   ) {
+     let responseHeaderData = ResponseHeaderData(
+-      protocolVersionRaw: httpResponse.value(forHTTPHeaderField: "expo-protocol-version"),
++      protocolVersionRaw: httpResponse.value(forHTTPHeaderField: "expo-protocol-version") ?? "1",
+       serverDefinedHeadersRaw: httpResponse.value(forHTTPHeaderField: "expo-server-defined-headers"),
+       manifestFiltersRaw: httpResponse.value(forHTTPHeaderField: "expo-manifest-filters")
+     )

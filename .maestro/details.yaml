@@ -1,0 +1,17 @@
+appId: com.example.trialapp
+name: Détails
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home"
+    timeout: 60000
+- tapOn:
+    id: "open-details"
+- assertVisible:
+    id: "detail-update"
+- takeScreenshot: details
+- tapOn:
+    id: "back"
+- assertVisible:
+    id: "version"

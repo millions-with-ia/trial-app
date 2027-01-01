@@ -1,0 +1,5 @@
+# wait-for-update.yaml is not in this list: it only plays when it is named.
+flows:
+  - "home.yaml"
+  - "details.yaml"
+  - "relaunch.yaml"

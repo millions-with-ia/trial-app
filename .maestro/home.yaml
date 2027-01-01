@@ -1,0 +1,13 @@
+appId: com.example.trialapp
+name: Accueil
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home"
+    timeout: 60000
+- assertVisible:
+    id: "version"
+- assertVisible:
+    id: "publication"
+- takeScreenshot: accueil

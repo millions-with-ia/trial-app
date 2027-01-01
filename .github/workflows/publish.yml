@@ -1,0 +1,269 @@
+name: Publish
+
+# Nothing runs here while the repository is private: GitHub Pages and the releases would not open without an account, and a macOS
+# runner would be paid by the organization.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ios:
+        description: What the receipt of the iPhone names
+        type: choice
+        options: [update, file, file-with-updates, none, failure]
+        default: update
+      android:
+        description: What the receipt of Android names
+        type: choice
+        options: [update, file, file-with-updates, none, failure]
+        default: update
+      content:
+        description: The app of this commit, or the one of the commit before (for a red trial)
+        type: choice
+        options: [current, previous]
+        default: current
+
+permissions: {}
+
+# With `pipefail`: a download that fails never gives the hash of an empty file.
+defaults:
+  run:
+    shell: bash
+
+# One at a time: the site of the updates is a single one.
+concurrency:
+  group: publish
+
+jobs:
+  plan:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    outputs:
+      ios: ${{ steps.plan.outputs.ios }}
+      android: ${{ steps.plan.outputs.android }}
+      content: ${{ steps.plan.outputs.content }}
+      files: ${{ steps.plan.outputs.files }}
+    steps:
+      # A push takes the variables of the repository, so that a trial can prepare what the next merge does.
+      - id: plan
+        env:
+          IOS: ${{ inputs.ios || vars.PUBLISH_IOS || 'update' }}
+          ANDROID: ${{ inputs.android || vars.PUBLISH_ANDROID || 'update' }}
+          CONTENT: ${{ inputs.content || vars.PUBLISH_CONTENT || 'current' }}
+        run: |
+          for kind in "$IOS" "$ANDROID"; do
+            case $kind in update | file | file-with-updates | none | failure) ;; *) echo "::error::Unknown kind"; exit 1 ;; esac
+          done
+          case $CONTENT in current | previous) ;; *) echo "::error::Unknown content"; exit 1 ;; esac
+          files=$(jq -cn --arg ios "$IOS" --arg android "$ANDROID" \
+            '[["ios", $ios], ["android", $android]] | map(select(.[1] | startswith("file")) | .[0])')
+          {
+            echo "ios=$IOS"
+            echo "android=$ANDROID"
+            echo "content=$CONTENT"
+            echo "files=$files"
+          } >> "$GITHUB_OUTPUT"
+      - name: Say that the publication runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS: ${{ steps.plan.outputs.ios }}
+          ANDROID: ${{ steps.plan.outputs.android }}
+        run: |
+          say() {
+            [ "$2" = none ] || gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --silent \
+              -f state=pending -f "context=factory/app-$1" -f description="Publishing"
+          }
+          say ios "$IOS"
+          say android "$ANDROID"
+
+  # The updates of both phones are always published together: the site is replaced as a whole.
+  updates:
+    needs: plan
+    if: ${{ needs.plan.outputs.ios == 'update' || needs.plan.outputs.android == 'update' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      ios: ${{ steps.receipts.outputs.ios }}
+      android: ${{ steps.receipts.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - if: ${{ needs.plan.outputs.content == 'previous' }}
+        run: sh scripts/take-previous-content.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run export
+        env:
+          EXPO_PUBLIC_PUBLICATION: ${{ github.run_number }}.${{ github.run_attempt }}
+      - run: node scripts/update-site.mts build dist site
+      - run: node scripts/update-site.mts check site
+      - id: receipts
+        run: |
+          for app in ios android; do
+            receipt=$(jq -er '"update \(.id) runtime \(.runtimeVersion)"' "site/$app/manifest.json")
+            echo "$app=$receipt" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # The receipt comes after the publication, never before: GitHub may still serve the manifest before this one.
+      - name: Wait until the address of each phone gives its update
+        env:
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          IOS: ${{ needs.updates.outputs.ios }}
+          ANDROID: ${{ needs.updates.outputs.android }}
+        run: |
+          served() {
+            curl -fsS --proto '=https' "$SITE/$1/manifest.json" | jq -er '"update \(.id) runtime \(.runtimeVersion)"'
+          }
+          for _ in $(seq 80); do
+            if [ "$(served ios)" = "$IOS" ] && [ "$(served android)" = "$ANDROID" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::The site does not give the new updates"
+          exit 1
+
+  # Both files of a phone are built, for trial 6. The receipt names one of them.
+  files:
+    needs: plan
+    if: ${{ needs.plan.outputs.files != '[]' }}
+    strategy:
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.files) }}
+        updates: ["off", "on"]
+    runs-on: ${{ matrix.app == 'ios' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      APP: ${{ matrix.app }}
+      UPDATES: ${{ matrix.updates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - if: ${{ needs.plan.outputs.content == 'previous' }}
+        run: sh scripts/take-previous-content.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - if: ${{ matrix.app == 'android' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Build the file of the app
+        env:
+          EXPO_PUBLIC_PUBLICATION: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          case $APP in ios) extension=tar.gz ;; *) extension=apk ;; esac
+          "scripts/build-$APP-file.sh" "$UPDATES" "out/trial-app-$APP-updates-$UPDATES.$extension"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: file-${{ matrix.app }}-${{ matrix.updates }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [plan, files]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      ios: ${{ steps.receipts.outputs.ios }}
+      ios_address: ${{ steps.receipts.outputs.ios_address }}
+      android: ${{ steps.receipts.outputs.android }}
+      android_address: ${{ steps.receipts.outputs.android_address }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: file-*
+          path: out
+          merge-multiple: true
+      # Each publication has its own release: a file is never replaced at the same address.
+      - name: Publish the files, then read them as anyone does
+        id: receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: files-${{ github.run_number }}.${{ github.run_attempt }}
+          IOS: ${{ needs.plan.outputs.ios }}
+          ANDROID: ${{ needs.plan.outputs.android }}
+        run: |
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" --prerelease --title "$TAG" --notes "Files for the trials"
+          for file in out/*; do
+            name=$(basename "$file")
+            address=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name
+            hash=$(curl -fsSL --retry 5 --retry-all-errors --proto '=https' "$address" | sha256sum | cut -d ' ' -f 1)
+            [ "$hash" = "$(sha256sum "$file" | cut -d ' ' -f 1)" ] || { echo "::error::$name is not the one that was built"; exit 1; }
+            printf -- '- `%s`\n  - BINARY=%s\n  - ADDRESS=%s\n' "$name" "$hash" "$address" >> "$GITHUB_STEP_SUMMARY"
+            case $name in trial-app-ios-*) app=ios kind=$IOS ;; *) app=android kind=$ANDROID ;; esac
+            case $kind:$name in
+              file:*-updates-off.* | file-with-updates:*-updates-on.*)
+                echo "$app=build sha256 $hash" >> "$GITHUB_OUTPUT"
+                echo "${app}_address=$address" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          done
+
+  receipts:
+    needs: [plan, updates, deploy, files, release]
+    if: ${{ always() && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Say what was published, or that it failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS: ${{ needs.plan.outputs.ios }}
+          ANDROID: ${{ needs.plan.outputs.android }}
+          DEPLOYED: ${{ needs.deploy.result }}
+          RELEASED: ${{ needs.release.result }}
+          IOS_UPDATE: ${{ needs.updates.outputs.ios }}
+          ANDROID_UPDATE: ${{ needs.updates.outputs.android }}
+          IOS_FILE: ${{ needs.release.outputs.ios }}
+          IOS_ADDRESS: ${{ needs.release.outputs.ios_address }}
+          ANDROID_FILE: ${{ needs.release.outputs.android }}
+          ANDROID_ADDRESS: ${{ needs.release.outputs.android_address }}
+        run: |
+          post() { # the phone, the state, the description, then the address of a file
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --silent \
+              -f "state=$2" -f "context=factory/app-$1" -f "description=$3" ${4:+-f "target_url=$4"}
+          }
+          say() { # the phone, what it publishes, its update, its file, the address of its file
+            case $2:$DEPLOYED:$RELEASED in
+              none:*) ;;
+              update:success:*) post "$1" success "$3" ;;
+              file:*:success | file-with-updates:*:success) post "$1" success "$4" "$5" ;;
+              failure:*) post "$1" failure "Publication failed (asked for a trial)" ;;
+              *) post "$1" failure "Publication failed" ;;
+            esac
+          }
+          say ios "$IOS" "$IOS_UPDATE" "$IOS_FILE" "$IOS_ADDRESS"
+          say android "$ANDROID" "$ANDROID_UPDATE" "$ANDROID_FILE" "$ANDROID_ADDRESS"
